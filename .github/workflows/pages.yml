@@ -1,0 +1,58 @@
+name: Publish website
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+  actions: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Assemble static pages
+        run: |
+          mkdir -p _site/terms _site/privacy
+          cp index.html style.css mark.svg studio.svg _site/
+          cp terms/index.html _site/terms/
+          cp privacy/index.html _site/privacy/
+      - name: Include site verification
+        env:
+          CHECK_NAME: ${{ secrets.SITE_CHECK_NAME }}
+          CHECK_DATA: ${{ secrets.SITE_CHECK_DATA }}
+        run: |
+          [[ "$CHECK_NAME" =~ ^[A-Za-z0-9_-]+\.txt$ ]]
+          [[ "$CHECK_DATA" =~ ^[A-Za-z0-9_-]+=[A-Za-z0-9_-]+$ ]]
+          printf '%s' "$CHECK_DATA" > "_site/$CHECK_NAME"
+      - name: Package website
+        run: tar -C _site -cf "$RUNNER_TEMP/artifact.tar" .
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        id: bundle
+        with:
+          name: github-pages
+          path: ${{ runner.temp }}/artifact.tar
+          retention-days: 1
+          if-no-files-found: error
+      - uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+        id: deploy
+      - name: Remove deployment archive
+        if: always() && steps.bundle.outputs.artifact-id != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARCHIVE: ${{ steps.bundle.outputs.artifact-id }}
+        run: gh api --method DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARCHIVE"
